@@ -1,4 +1,11 @@
+import logging
+import traceback
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+from uuid import uuid4
+
 import numpy as np
+import pytest
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
 
@@ -248,3 +255,100 @@ def test_cluster_status_includes_single_worker_metadata(monkeypatch) -> None:
     assert payload["worker"]["worker_id"] == "worker-1"
     assert payload["loaded_model_keys"] == [model.name]
     assert payload["model_metadata"][model.name]["style_count"] == 1
+
+
+_PRIVACY_MARKER = "読み上げ秘匿試験・鶴九九七"
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "status_code", "code"),
+    [
+        (RuntimeError, 500, "tts_inference_failed"),
+        (TimeoutError, 504, "tts_timeout"),
+        (ValueError, 422, "tts_invalid_input"),
+    ],
+)
+def test_inference_errors_do_not_expose_speech(monkeypatch, caplog, exception_type, status_code, code):
+    model = _fake_model()
+
+    async def fail(request):
+        raise exception_type(request.text)
+
+    monkeypatch.setattr(model.batcher, "submit", fail, raising=False)
+    monkeypatch.setattr(app_module, "_models_list", [model])
+    request_id = uuid4().hex
+    with caplog.at_level(logging.DEBUG, logger=app_module.__name__):
+        response = TestClient(app_module.app).post(
+            "/voice",
+            json={"chunks": [{"language": "JP", "text": _PRIVACY_MARKER}]},
+            headers={"X-Request-ID": request_id},
+        )
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": code}
+    assert _PRIVACY_MARKER not in caplog.text
+    assert f"stage=inference code={code} request_id={request_id}" in caplog.text
+
+
+def test_invalid_request_does_not_echo_validation_input(caplog):
+    response = TestClient(app_module.app).post("/voice", json={"text": _PRIVACY_MARKER, "format": _PRIVACY_MARKER})
+    assert response.status_code == 422
+    assert set(response.json()) == {"detail"}
+    details = response.json()["detail"]
+    assert details == [
+        {
+            "type": "invalid_params",
+            "msg": "tts_invalid_request",
+            "loc": ["request"],
+            "input": None,
+            "ctx": {},
+        }
+    ]
+    assert _PRIVACY_MARKER not in response.text
+    assert _PRIVACY_MARKER not in caplog.text
+
+
+def test_full_control_conversion_failure_does_not_echo_text(monkeypatch, caplog):
+    async def fail(text, language):
+        raise RuntimeError(text)
+
+    monkeypatch.setattr(app_module, "_clean_text_for_full_control_async", fail)
+    response = TestClient(app_module.app).post("/full-control/convert", json={"text": _PRIVACY_MARKER})
+    assert response.status_code == 422
+    assert response.json() == {"detail": "g2p_conversion_failed"}
+    assert _PRIVACY_MARKER not in caplog.text
+
+
+def test_process_boundary_sanitizes_args_and_remote_traceback():
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+        future = pool.submit(app_module._run_speech_worker, None, int, _PRIVACY_MARKER)
+        with pytest.raises(ValueError, match=r"^tts_invalid_input$") as caught:
+            future.result(timeout=30)
+
+    assert caught.value.args == ("tts_invalid_input",)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is not None  # concurrent.futures adds the worker traceback
+    assert _PRIVACY_MARKER not in "".join(traceback.format_exception(caught.value))
+
+
+def test_stream_failure_aborts_without_exposing_text(monkeypatch, caplog):
+    model = _fake_model()
+
+    async def fail(request):
+        yield np.zeros(64, dtype=np.float32)
+        raise RuntimeError(request.text)
+
+    monkeypatch.setattr(model.batcher, "submit_streaming", fail, raising=False)
+    monkeypatch.setattr(app_module, "_models_list", [model])
+    with pytest.raises(RuntimeError, match=r"^tts_inference_failed$") as caught:
+        TestClient(app_module.app).post(
+            "/voice",
+            json={
+                "chunks": [{"language": "JP", "text": _PRIVACY_MARKER}],
+                "format": "pcm",
+                "streaming": True,
+            },
+        )
+    assert _PRIVACY_MARKER not in "".join(traceback.format_exception(caught.value))
+    assert _PRIVACY_MARKER not in caplog.text
+    assert "stage=stream code=tts_inference_failed" in caplog.text

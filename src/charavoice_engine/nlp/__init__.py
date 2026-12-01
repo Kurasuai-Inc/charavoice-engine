@@ -53,21 +53,16 @@ def _align_hidden_to_chars(
     """
     n_tokens = hidden.shape[0]
     _logger.warning(
-        "BERT token/char mismatch: %d tokens vs %d word2ph for text '%.50s', using offset mapping to align",
+        "stage=bert_alignment code=bert_token_count_mismatch tokens=%d word2ph_count=%d",
         n_tokens,
         n_word2ph,
-        text,
     )
 
     try:
         encoded = tokenizer(text, return_offsets_mapping=True, return_tensors=None)
         offsets: list[tuple[int, int]] = encoded["offset_mapping"]
-    except Exception as exc:
-        _logger.warning(
-            "BERT tokenizer offset mapping unavailable for text '%.50s'; using proportional hidden-state alignment: %s",
-            text,
-            exc,
-        )
+    except Exception:
+        _logger.warning("stage=bert_alignment code=bert_offsets_unavailable input_chars=%d", len(text))
         return _align_hidden_to_chars_proportionally(hidden, n_word2ph)
 
     dim = hidden.shape[1]

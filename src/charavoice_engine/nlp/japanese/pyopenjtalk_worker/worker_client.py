@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import socket
 import threading
 from typing import Any, cast
@@ -11,8 +10,6 @@ from charavoice_engine.nlp.japanese.pyopenjtalk_worker.worker_common import (
     receive_data,
     send_data,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class WorkerClient:
@@ -43,26 +40,19 @@ class WorkerClient:
             "kwargs": kwargs,
         }
         with self._lock:
-            logger.debug(f"client sends request: {data}")
             send_data(self.sock, data)
-            logger.debug("client sent request successfully")
             response = receive_data(self.sock)
-            logger.debug(f"client received response: {response}")
+        if not response.get("success"):
+            raise RuntimeError("g2p_worker_failed")
         return response.get("return")
 
     def status(self) -> int:
         data = {"request-type": RequestType.STATUS}
-        logger.debug(f"client sends request: {data}")
         send_data(self.sock, data)
-        logger.debug("client sent request successfully")
         response = receive_data(self.sock)
-        logger.debug(f"client received response: {response}")
         return cast(int, response.get("client-count"))
 
     def quit_server(self) -> None:
         data = {"request-type": RequestType.QUIT_SERVER}
-        logger.debug(f"client sends request: {data}")
         send_data(self.sock, data)
-        logger.debug("client sent request successfully")
-        response = receive_data(self.sock)
-        logger.debug(f"client received response: {response}")
+        receive_data(self.sock)

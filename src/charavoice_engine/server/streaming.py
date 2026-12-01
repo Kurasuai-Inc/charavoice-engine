@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import io
 import struct
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import suppress
 
 import numpy as np
@@ -118,7 +118,7 @@ def audio_to_ogg_opus_bytes(
 async def buffer_streaming_chunks(
     source: AsyncIterator[bytes],
     min_chunks: int = 10,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes]:
     """Buffer min_chunks PCM chunks before yielding. Flush remainder on end."""
     if min_chunks < 1:
         raise ValueError("min_chunks must be >= 1")
@@ -203,7 +203,7 @@ async def ogg_streaming_chunks(
     source: AsyncIterator[NDArray],
     sample_rate: int,
     page_duration_ms: float | None = None,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes]:
     """Wrap an async iterator of float32 NDArrays into OGG/Opus byte chunks."""
     encoder = OggOpusStreamEncoder(sample_rate=sample_rate, page_duration_ms=page_duration_ms)
     try:

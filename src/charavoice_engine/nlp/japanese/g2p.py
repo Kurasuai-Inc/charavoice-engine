@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 
+from charavoice_engine.diagnostics import speech_request_id
 from charavoice_engine.nlp.japanese import pyopenjtalk_worker as pyopenjtalk
 from charavoice_engine.nlp.japanese.mora_list import MORA_KATA_TO_MORA_PHONEMES, VOWELS
 from charavoice_engine.nlp.japanese.normalizer import replace_punctuation
@@ -53,7 +54,6 @@ def g2p(norm_text: str, raise_yomi_error: bool = False) -> tuple[list[str], list
 
     # punctuation 無しのアクセント情報を使って、punctuation を含めたアクセント情報を作る
     phone_tone_list = __align_tones(phone_w_punct, phone_tone_list_wo_punct)
-    # logger.debug(f"phone_tone_list:\n{phone_tone_list}")
 
     # word2ph は厳密な解答は不可能なので（「今日」「眼鏡」等の熟字訓が存在）、
     # Bert-VITS2 では、単語単位の分割を使って、単語の文字ごとにだいたい均等に音素を分配する
@@ -71,11 +71,10 @@ def g2p(norm_text: str, raise_yomi_error: bool = False) -> tuple[list[str], list
     effective_norm_text = "".join(sep_text)
     if effective_norm_text != norm_text:
         logger.warning(
-            "G2P: pyopenjtalk modified text: len %d -> %d, norm_text=%r, effective=%r",
+            "stage=g2p code=g2p_text_normalized request_id=%s input_chars=%d normalized_chars=%d",
+            speech_request_id.get(),
             len(norm_text),
             len(effective_norm_text),
-            norm_text[:80],
-            effective_norm_text[:80],
         )
 
     # 最初と最後に `_` 記号を追加、アクセントは 0（低）、word2ph もそれに合わせて追加
@@ -128,27 +127,32 @@ def text_to_sep_kata(norm_text: str, raise_yomi_error: bool = False) -> tuple[li
         また元のコードでは `yomi` が空白の場合の処理があったが、これは起きないはず。
         処理すべきは `yomi` が `、` の場合のみのはず。
         """
-        assert yomi != "", f"Empty yomi: {word}"
+        assert yomi != "", "g2p_empty_reading"
         if yomi == "、":
             # word は正規化されているので、`.`, `,`, `!`, `'`, `-`, `--` のいずれか
             if not set(word).issubset(set(PUNCTUATIONS)):  # 記号繰り返しか判定
                 # ここは pyopenjtalk が読めない文字等のときに起こる
                 ## 例外を送出する場合
                 if raise_yomi_error:
-                    raise YomiError(f"Cannot read: {word} in:\n{norm_text}")
+                    raise YomiError(f"g2p_unreadable_token token_chars={len(word)} input_chars={len(norm_text)}")
                 ## 例外を送出しない場合
                 ## 読めない文字は「'」として扱う
-                logger.warning(f'Cannot read: {word} in:\n{norm_text}, replaced with "\'"')
+                logger.warning(
+                    "stage=g2p code=g2p_unreadable_token request_id=%s token_chars=%d input_chars=%d",
+                    speech_request_id.get(),
+                    len(word),
+                    len(norm_text),
+                )
                 # word の文字数分「'」を追加
                 yomi = "'" * len(word)
             else:
                 # yomi は元の記号のままに変更
                 yomi = word
         elif yomi == "？":
-            assert word == "?", f"yomi `？` comes from: {word}"
+            assert word == "?", "g2p_invalid_question_mark_reading"
             yomi = "?"
         elif yomi == "！":
-            assert word == "!", f"yomi `！` comes from: {word}"
+            assert word == "!", "g2p_invalid_exclamation_mark_reading"
             yomi = "!"
         sep_text.append(word)
         sep_kata.append(yomi)
@@ -173,7 +177,6 @@ def __g2phone_tone_wo_punct(text: str) -> list[tuple[str, int]]:
     """
 
     prosodies = __pyopenjtalk_g2p_prosody(text, drop_unvoiced_vowels=True)
-    # logger.debug(f"prosodies: {prosodies}")
     result: list[tuple[str, int]] = []
     current_phrase: list[tuple[str, int]] = []
     current_tone = 0
@@ -190,7 +193,7 @@ def __g2phone_tone_wo_punct(text: str) -> list[tuple[str, int]]:
             result.extend(__fix_phone_tone(current_phrase))
             # 末尾に来る終了記号、無視（文中の疑問文は `_` になる）
             if letter in ("$", "?"):
-                assert i == len(prosodies) - 1, f"Unexpected {letter}"
+                assert i == len(prosodies) - 1, "g2p_unexpected_prosody_marker"
             # あとは "_"（ポーズ）と "#"（アクセント句の境界）のみ
             # これらは残さず、次のアクセント句に備える。
             current_phrase = []
@@ -330,9 +333,9 @@ def __fix_phone_tone(phone_tone_list: list[tuple[str, int]]) -> list[tuple[str, 
         elif tone_values == {-1, 0}:
             return [(letter, 0 if tone == -1 else 1) for letter, tone in phone_tone_list]
         else:
-            raise ValueError(f"Unexpected tone values: {tone_values}")
+            raise ValueError(f"g2p_invalid_tones tone_count={len(tone_values)}")
     else:
-        raise ValueError(f"Unexpected tone values: {tone_values}")
+        raise ValueError(f"g2p_invalid_tones tone_count={len(tone_values)}")
 
 
 def __handle_long(sep_phonemes: list[list[str]]) -> list[list[str]]:
@@ -402,7 +405,7 @@ def __kata_to_phoneme_list(text: str) -> list[str]:
         return list(text)
     # `text` がカタカナ（`ー`含む）のみからなるかどうかをチェック
     if __KATAKANA_PATTERN.fullmatch(text) is None:
-        raise ValueError(f"Input must be katakana only: {text}")
+        raise ValueError(f"g2p_invalid_reading reading_chars={len(text)}")
 
     def mora2phonemes(mora: str) -> str:
         consonant, vowel = MORA_KATA_TO_MORA_PHONEMES[mora]
@@ -462,7 +465,11 @@ def __align_tones(phones_with_punct: list[str], phone_tone_list: list[tuple[str,
                     found = True
                     break
             if not found:
-                logger.warning("G2P align_tones: unexpected phone '%s', assigning tone=0", phone)
+                logger.warning(
+                    "stage=g2p code=g2p_unaligned_phone request_id=%s phone_chars=%d",
+                    speech_request_id.get(),
+                    len(phone),
+                )
                 result.append((phone, 0))
 
     return result

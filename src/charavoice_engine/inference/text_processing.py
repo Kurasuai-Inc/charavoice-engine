@@ -329,7 +329,7 @@ def _validate_full_control_chunk(
         raise ValueError(f"chunks[{index}]: sum(word2ph) must equal len(phones)")
     invalid_phones = sorted({phone for phone in chunk.phones if phone not in allowed_phones})
     if invalid_phones:
-        raise ValueError(f"chunks[{index}]: unsupported phones: {invalid_phones}")
+        raise ValueError(f"chunks[{index}]: unsupported phones count={len(invalid_phones)}")
     invalid_tones = [tone for tone in chunk.tones if tone < 0 or tone > max_tone]
     if invalid_tones:
         raise ValueError(f"chunks[{index}]: tones must be in [0, {max_tone}]")

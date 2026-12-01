@@ -6,6 +6,7 @@ import asyncio
 import json as _json
 import logging
 import os
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
@@ -13,12 +14,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 from urllib.request import urlopen
+from uuid import UUID, uuid4
 
 import numpy as np
 import psutil
 from fastapi import Body, FastAPI, HTTPException, Query, Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from numpy.typing import NDArray
 from pydantic import ValidationError
@@ -27,6 +31,7 @@ from charavoice_engine.constants import (
     DEFAULT_STYLE,
     Languages,
 )
+from charavoice_engine.diagnostics import speech_request_id
 from charavoice_engine.inference.engine_base import InferenceEngine, InferenceRequest, InferenceResult
 from charavoice_engine.inference.text_processing import (
     FullControlChunk,
@@ -55,6 +60,49 @@ from charavoice_engine.server.streaming import (
 )
 
 logger = logging.getLogger(__name__)
+_speech_paths = {"/voice": "tts", "/full-control/convert": "g2p"}
+
+
+def _speech_error_status(error: Exception) -> tuple[str, int]:
+    if isinstance(error, TimeoutError):
+        return "tts_timeout", status.HTTP_504_GATEWAY_TIMEOUT
+    if isinstance(error, ValueError):
+        return "tts_invalid_input", status.HTTP_422_UNPROCESSABLE_ENTITY
+    return "tts_inference_failed", status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+def _log_speech_error(stage: str, code: str) -> None:
+    logger.warning("stage=%s code=%s request_id=%s", stage, code, speech_request_id.get())
+
+
+def _run_speech_worker[Result](request_id: str | None, func: Callable[..., Result], *args: Any) -> Result:
+    # ProcessPoolExecutor serializes a raised exception and its formatted traceback.
+    request_scope = speech_request_id.set(request_id)
+    try:
+        return func(*args)
+    except TimeoutError:
+        error: Exception = TimeoutError("tts_timeout")
+    except ValueError:
+        error = ValueError("tts_invalid_input")
+    except Exception:
+        error = RuntimeError("tts_worker_failed")
+    finally:
+        speech_request_id.reset(request_scope)
+    raise error
+
+
+async def _safe_audio_stream(chunks: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
+    try:
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                yield chunk
+    except Exception as error:
+        code, _ = _speech_error_status(error)
+        _log_speech_error("stream", code)
+    else:
+        return
+    # Headers may already have been sent. Abort the stream with a safe exception.
+    raise RuntimeError(code)
 
 
 def _get_g2p_executor() -> Executor:
@@ -149,7 +197,15 @@ app = FastAPI(title="CHARAVOICE Engine TTS Server", lifespan=lifespan)
 async def track_in_flight(request: Request, call_next):  # type: ignore[no-untyped-def]
     """Track number of in-flight /voice requests for KEDA scaling metrics."""
     global _in_flight
-    is_voice = request.url.path == "/voice"
+    stage = _speech_paths.get(request.url.path)
+    is_voice = stage == "tts"
+    request_scope = None
+    if stage is not None:
+        try:
+            request_id = UUID(request.headers.get("X-Request-ID", "")).hex
+        except ValueError:
+            request_id = uuid4().hex
+        request_scope = speech_request_id.set(request_id)
     if is_voice:
         _in_flight += 1
         _metrics.IN_FLIGHT.inc()
@@ -162,11 +218,17 @@ async def track_in_flight(request: Request, call_next):  # type: ignore[no-untyp
             _metrics.REQUEST_LATENCY.observe(_time.monotonic() - start)
             _metrics.REQUEST_COUNT.labels(status=str(response.status_code)).inc()
         return response
-    except Exception:
+    except Exception as error:
+        if stage is None:
+            raise
+        code, status_code = _speech_error_status(error)
+        _log_speech_error(stage, code)
         if is_voice:
-            _metrics.REQUEST_COUNT.labels(status="500").inc()
-        raise
+            _metrics.REQUEST_COUNT.labels(status=str(status_code)).inc()
+        return JSONResponse(status_code=status_code, content={"detail": code})
     finally:
+        if request_scope is not None:
+            speech_request_id.reset(request_scope)
         if is_voice:
             _in_flight -= 1
             _metrics.IN_FLIGHT.dec()
@@ -188,11 +250,33 @@ if _demo_dir.is_dir():
     logger.info(f"Demo frontend mounted at /demo from {_demo_dir}")
 
 
-def _raise_validation_error(msg: str, param: str):
-    logger.warning(f"Validation error: {msg}")
+def _invalid_request_details(errors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    # Preserve the validation response keys. Input, context and locations can
+    # contain caller data, so return safe values for those fields.
+    details = []
+    for error in errors:
+        item: dict[str, Any] = {"type": "invalid_params", "msg": "tts_invalid_request", "loc": ["request"]}
+        for field, safe_value in (("input", None), ("ctx", {}), ("url", "")):
+            if field in error:
+                item[field] = safe_value
+        details.append(item)
+    return details
+
+
+@app.exception_handler(RequestValidationError)
+async def _speech_request_validation(request: Request, error: RequestValidationError) -> Response:
+    stage = _speech_paths.get(request.url.path)
+    if stage is None:
+        return await request_validation_exception_handler(request, error)
+    _log_speech_error(stage, "tts_invalid_request")
+    return JSONResponse(status_code=422, content={"detail": _invalid_request_details(error.errors())})
+
+
+def _raise_validation_error(code: str, param: str):
+    _log_speech_error("validation", code)
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        detail=[dict(type="invalid_params", msg=msg, loc=["body", param])],
+        detail=[dict(type="invalid_params", msg=code, loc=["body", param])],
     )
 
 
@@ -203,13 +287,13 @@ def _resolve_model(
     """Resolve model_name/model_id to a LoadedModel."""
     if model_name is not None:
         if model_name not in _models:
-            _raise_validation_error(f"model_name={model_name} not found", "model_name")
+            _raise_validation_error("tts_model_not_found", "model_name")
         model = _models[model_name]
         resolved_id = _models_list.index(model)
         return model, resolved_id
 
     if model_id >= len(_models_list) or model_id < 0:
-        _raise_validation_error(f"model_id={model_id} not found", "model_id")
+        _raise_validation_error("tts_model_not_found", "model_id")
     return _models_list[model_id], model_id
 
 
@@ -222,13 +306,13 @@ def _resolve_speaker(
     if speaker_name is not None:
         if speaker_name not in model.spk2id:
             _raise_validation_error(
-                f"speaker_name={speaker_name} not found",
+                "tts_speaker_not_found",
                 "speaker_name",
             )
         return model.spk2id[speaker_name]
 
     if speaker_id not in model.id2spk:
-        _raise_validation_error(f"speaker_id={speaker_id} not found", "speaker_id")
+        _raise_validation_error("tts_speaker_not_found", "speaker_id")
     return speaker_id
 
 
@@ -239,7 +323,7 @@ def _compute_style_vector(
 ) -> NDArray[Any]:
     """Compute style vector: mean + (style_vec - mean) * weight."""
     if style not in model.style2id:
-        _raise_validation_error(f"style={style} not found", "style")
+        _raise_validation_error("tts_style_not_found", "style")
     style_id = model.style2id[style]
     mean = model.style_vectors[0]
     vec = model.style_vectors[style_id]
@@ -284,7 +368,9 @@ async def _clean_text_for_full_control_async(
     except RuntimeError:
         return _clean_text_for_full_control(text, language)
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(executor, _clean_text_for_full_control, text, language)
+    return await loop.run_in_executor(
+        executor, _run_speech_worker, speech_request_id.get(), _clean_text_for_full_control, text, language
+    )
 
 
 async def _convert_text_chunk_to_full_control(chunk: Chunk, index: int) -> tuple[Chunk, str | None]:
@@ -295,14 +381,15 @@ async def _convert_text_chunk_to_full_control(chunk: Chunk, index: int) -> tuple
 
     try:
         surface_text, phones, tones, word2ph = await _clean_text_for_full_control_async(chunk.text, chunk.language)
-    except Exception as exc:
+    except Exception:
+        _log_speech_error("g2p", "g2p_conversion_failed")
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"chunks[{index}] G2P failed: {exc}",
-        ) from exc
+            detail="g2p_conversion_failed",
+        ) from None
 
     if len(phones) < 2 or len(tones) < 2 or len(word2ph) < 2:
-        return chunk, f"chunks[{index}] was left as text because G2P returned an incomplete alignment."
+        return chunk, f"g2p_alignment_incomplete chunk_index={index}"
 
     control_phones = phones[1:-1]
     control_tones = tones[1:-1]
@@ -310,8 +397,8 @@ async def _convert_text_chunk_to_full_control(chunk: Chunk, index: int) -> tuple
     if len(control_word2ph) != len(surface_text):
         return (
             chunk,
-            f"chunks[{index}] {chunk.language.value} was left as text because its word2ph length "
-            f"({len(control_word2ph)}) does not match surface_text length ({len(surface_text)}).",
+            f"g2p_alignment_length_mismatch chunk_index={index} "
+            f"word2ph_count={len(control_word2ph)} surface_chars={len(surface_text)}",
         )
 
     try:
@@ -325,8 +412,9 @@ async def _convert_text_chunk_to_full_control(chunk: Chunk, index: int) -> tuple
             ),
             None,
         )
-    except ValidationError as exc:
-        return chunk, f"chunks[{index}] was left as text because full-control validation failed: {exc}"
+    except ValidationError:
+        _log_speech_error("g2p", "g2p_alignment_invalid")
+        return chunk, f"g2p_alignment_invalid chunk_index={index}"
 
 
 @app.api_route("/voice", methods=["GET", "POST"], response_model=None)
@@ -378,15 +466,19 @@ async def voice(
                 watermark_core16=watermark_core16,
                 watermark_extension=watermark_extension,
             )
-        except ValidationError as e:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=e.errors()) from e
+        except ValidationError as error:
+            _log_speech_error("validation", "tts_invalid_request")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=_invalid_request_details(error.errors()),
+            ) from None
     return await _handle_tts_request(tts_req)
 
 
 async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingResponse:
     """Synthesize speech from a validated request."""
     if tts_req.text is not None and not tts_req.text.strip():
-        _raise_validation_error("Text is empty or whitespace-only", "text")
+        _raise_validation_error("tts_empty_text", "text")
 
     model, _ = _resolve_model(tts_req.model_name, tts_req.model_id)
     sid = _resolve_speaker(model, tts_req.speaker_name, tts_req.speaker_id)
@@ -459,31 +551,19 @@ async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingRespon
                     audio_parts.append(silence)
             audio = np.concatenate(audio_parts)
 
-    except TimeoutError as e:
-        logger.error(f"Inference timed out: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=str(e),
-        ) from e
-    except ValueError as e:
-        logger.warning(f"Inference input error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e),
-        ) from e
-    except Exception as e:
-        logger.error(f"Inference failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
-        ) from e
+    except Exception as error:
+        code, status_code = _speech_error_status(error)
+        _log_speech_error("inference", code)
+        raise HTTPException(status_code=status_code, detail=code) from None
 
     duration = len(audio) / SAMPLE_RATE
     duration_header = {"X-Audio-Duration": f"{duration:.4f}"}
 
     if tts_req.format == "ogg":
         loop = asyncio.get_running_loop()
-        ogg_bytes = await loop.run_in_executor(_ogg_pool, audio_to_ogg_opus_bytes, audio, SAMPLE_RATE)
+        ogg_bytes = await loop.run_in_executor(
+            _ogg_pool, _run_speech_worker, speech_request_id.get(), audio_to_ogg_opus_bytes, audio, SAMPLE_RATE
+        )
         return Response(content=ogg_bytes, media_type="audio/ogg", headers=duration_header)
 
     wav_bytes = audio_to_wav_bytes(audio, SAMPLE_RATE)
@@ -493,10 +573,10 @@ async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingRespon
 def _schema_chunks_to_inference_chunks(tts_req: TTSRequest) -> list[InputChunk]:
     assert tts_req.chunks is not None
     chunks: list[InputChunk] = []
-    for index, chunk in enumerate(tts_req.chunks):
+    for chunk in tts_req.chunks:
         if chunk.text is not None:
             if not chunk.text.strip():
-                _raise_validation_error(f"chunks[{index}].text is empty or whitespace-only", "chunks")
+                _raise_validation_error("tts_empty_chunk", "chunks")
             chunks.append(TextChunk(language=chunk.language, text=chunk.text))
             continue
         assert chunk.surface_text is not None
@@ -531,14 +611,22 @@ async def _prepare_line_groups(
     if tts_req.auto_split:
         lines = [line for line in tts_req.text.split("\n") if line.strip()]
         if not lines:
-            _raise_validation_error("Text is empty after splitting", "text")
+            _raise_validation_error("tts_empty_text", "text")
     else:
         lines = [tts_req.text]
 
     loop = asyncio.get_running_loop()
     line_results = await asyncio.gather(
         *[
-            loop.run_in_executor(_get_g2p_executor(), check_split_and_run_g2p, line, tts_req.language, text_config)
+            loop.run_in_executor(
+                _get_g2p_executor(),
+                _run_speech_worker,
+                speech_request_id.get(),
+                check_split_and_run_g2p,
+                line,
+                tts_req.language,
+                text_config,
+            )
             for line in lines
         ]
     )
@@ -567,7 +655,7 @@ async def _handle_streaming_request(
     if auto_split:
         lines = [line for line in text.split("\n") if line.strip()]
         if not lines:
-            _raise_validation_error("Text is empty after splitting", "text")
+            _raise_validation_error("tts_empty_text", "text")
     else:
         lines = [text]
 
@@ -578,7 +666,15 @@ async def _handle_streaming_request(
     loop = asyncio.get_running_loop()
     line_results = await asyncio.gather(
         *[
-            loop.run_in_executor(_get_g2p_executor(), check_split_and_run_g2p, line, language, text_config)
+            loop.run_in_executor(
+                _get_g2p_executor(),
+                _run_speech_worker,
+                speech_request_id.get(),
+                check_split_and_run_g2p,
+                line,
+                language,
+                text_config,
+            )
             for line in lines
         ]
     )
@@ -600,7 +696,7 @@ async def _handle_streaming_request(
 
     if format == "ogg":
         return StreamingResponse(
-            ogg_streaming_chunks(_generate_raw(), SAMPLE_RATE, _ogg_page_duration_ms),
+            _safe_audio_stream(ogg_streaming_chunks(_generate_raw(), SAMPLE_RATE, _ogg_page_duration_ms)),
             media_type="audio/ogg",
         )
 
@@ -616,7 +712,7 @@ async def _handle_streaming_request(
                 yield silence_bytes
 
     return StreamingResponse(
-        buffer_streaming_chunks(_generate_pcm(), min_chunks=_stream_buffer_chunks),
+        _safe_audio_stream(buffer_streaming_chunks(_generate_pcm(), min_chunks=_stream_buffer_chunks)),
         media_type="application/octet-stream",
         headers={
             "X-Audio-Sample-Rate": str(SAMPLE_RATE),
@@ -640,7 +736,7 @@ async def _handle_streaming_chunk_request(
 
     if format == "ogg":
         return StreamingResponse(
-            ogg_streaming_chunks(_generate_raw(), SAMPLE_RATE, _ogg_page_duration_ms),
+            _safe_audio_stream(ogg_streaming_chunks(_generate_raw(), SAMPLE_RATE, _ogg_page_duration_ms)),
             media_type="audio/ogg",
         )
 
@@ -650,7 +746,7 @@ async def _handle_streaming_chunk_request(
                 yield audio_chunk_to_pcm_int16_clamped(audio_chunk)
 
     return StreamingResponse(
-        buffer_streaming_chunks(_generate_pcm(), min_chunks=_stream_buffer_chunks),
+        _safe_audio_stream(buffer_streaming_chunks(_generate_pcm(), min_chunks=_stream_buffer_chunks)),
         media_type="application/octet-stream",
         headers={
             "X-Audio-Sample-Rate": str(SAMPLE_RATE),
