@@ -254,6 +254,12 @@ uv run --extra dev ruff check src tests tools
 uv run --extra dev --extra server pyright
 ```
 
+### CI
+
+Pull request と `main` への push で、GitHub ホストの Ubuntu ランナーが同じ pytest スイートを実行します。依存関係は `uv.lock` を使い、PyTorch と ONNX Runtime は CPU 版をインストールします。学習済みモデルの重みはダウンロードしません。
+
+`tests/test_overlap_save.py::test_overlap_save_matches_full_sequence` の9ケースは、CUDA・学習済みチェックポイント・モデル設定が必要なためスキップします。pytest のサマリーに理由を表示します。公開時点の `main` をローカルで実行した結果と、CI 用の CPU 環境での結果は、どちらも313件成功・9件スキップです。
+
 ## クレジット
 
 CHARAVOICE Engine には [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) 由来のコードが含まれます。Style-Bert-VITS2 は [Bert-VITS2](https://github.com/fishaudio/Bert-VITS2) 由来です。また、日本語モーラ表には [VOICEVOX ENGINE](https://github.com/VOICEVOX/voicevox_engine) 由来のコード（その中に [Open JTalk](http://open-jtalk.sourceforge.net/) のモーラ表）が、英語の発音辞書には [The CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) が含まれます。
