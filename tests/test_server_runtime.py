@@ -1,4 +1,5 @@
 import logging
+import re
 import traceback
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
@@ -305,6 +306,42 @@ def test_invalid_request_does_not_echo_validation_input(caplog):
         }
     ]
     assert _PRIVACY_MARKER not in response.text
+    assert _PRIVACY_MARKER not in caplog.text
+
+
+@pytest.mark.parametrize("format_value", [_PRIVACY_MARKER, ""])
+def test_invalid_get_does_not_echo_query(format_value, caplog):
+    response = TestClient(app_module.app).get(
+        "/voice", params={"text": _PRIVACY_MARKER, "format": format_value}
+    )
+    assert response.status_code == 422
+    assert set(response.json()) == {"detail"}
+    assert _PRIVACY_MARKER not in response.text
+    assert _PRIVACY_MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("request_id", "accepted"),
+    [
+        ("br.release-1:turn_04", True),
+        ("X" * 128, True),
+        ("X" * 129, False),
+        ("br id", False),
+        ("br/id", False),
+        ("", False),
+    ],
+)
+def test_validation_log_request_id(request_id, accepted, caplog):
+    response = TestClient(app_module.app).post(
+        "/voice", json={"text": _PRIVACY_MARKER, "format": "invalid"}, headers={"X-Request-ID": request_id}
+    )
+    assert response.status_code == 422
+    record = next(record for record in caplog.records if record.name == app_module.__name__)
+    logged_id = record.getMessage().split("request_id=")[1]
+    if accepted:
+        assert logged_id == request_id
+    else:
+        assert re.fullmatch(r"[a-f0-9]{32}", logged_id)
     assert _PRIVACY_MARKER not in caplog.text
 
 
