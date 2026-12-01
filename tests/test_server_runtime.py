@@ -294,7 +294,16 @@ def test_invalid_request_does_not_echo_validation_input(caplog):
     response = TestClient(app_module.app).post("/voice", json={"text": _PRIVACY_MARKER, "format": _PRIVACY_MARKER})
     assert response.status_code == 422
     assert set(response.json()) == {"detail"}
-    assert all(set(item) == {"type", "msg", "loc"} for item in response.json()["detail"])
+    details = response.json()["detail"]
+    assert details == [
+        {
+            "type": "invalid_params",
+            "msg": "tts_invalid_request",
+            "loc": ["request"],
+            "input": None,
+            "ctx": {},
+        }
+    ]
     assert _PRIVACY_MARKER not in response.text
     assert _PRIVACY_MARKER not in caplog.text
 

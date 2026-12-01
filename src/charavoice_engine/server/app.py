@@ -6,7 +6,7 @@ import asyncio
 import json as _json
 import logging
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
@@ -91,7 +91,7 @@ def _run_speech_worker[Result](request_id: str | None, func: Callable[..., Resul
     raise error
 
 
-async def _safe_audio_stream(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+async def _safe_audio_stream(chunks: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
     try:
         async with aclosing(chunks):
             async for chunk in chunks:
@@ -250,8 +250,17 @@ if _demo_dir.is_dir():
     logger.info(f"Demo frontend mounted at /demo from {_demo_dir}")
 
 
-def _invalid_request_details(count: int) -> list[dict[str, Any]]:
-    return [{"type": "invalid_params", "msg": "tts_invalid_request", "loc": ["request"]} for _ in range(count)]
+def _invalid_request_details(errors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    # Preserve the validation response keys. Input, context and locations can
+    # contain caller data, so return safe values for those fields.
+    details = []
+    for error in errors:
+        item: dict[str, Any] = {"type": "invalid_params", "msg": "tts_invalid_request", "loc": ["request"]}
+        for field, safe_value in (("input", None), ("ctx", {}), ("url", "")):
+            if field in error:
+                item[field] = safe_value
+        details.append(item)
+    return details
 
 
 @app.exception_handler(RequestValidationError)
@@ -260,7 +269,7 @@ async def _speech_request_validation(request: Request, error: RequestValidationE
     if stage is None:
         return await request_validation_exception_handler(request, error)
     _log_speech_error(stage, "tts_invalid_request")
-    return JSONResponse(status_code=422, content={"detail": _invalid_request_details(len(error.errors()))})
+    return JSONResponse(status_code=422, content={"detail": _invalid_request_details(error.errors())})
 
 
 def _raise_validation_error(code: str, param: str):
@@ -461,7 +470,7 @@ async def voice(
             _log_speech_error("validation", "tts_invalid_request")
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=_invalid_request_details(error.error_count()),
+                detail=_invalid_request_details(error.errors()),
             ) from None
     return await _handle_tts_request(tts_req)
 
