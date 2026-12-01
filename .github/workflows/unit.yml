@@ -20,13 +20,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.13.12'
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: '0.11.8'
           enable-cache: false
+      - name: Install Python
+        run: uv python install 3.13.12
       - name: Export locked unit test dependencies
         run: >-
           uv export --frozen --extra dev --extra server
@@ -47,4 +46,4 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}/.ci-deps
           HF_HUB_OFFLINE: '1'
           TRANSFORMERS_OFFLINE: '1'
-        run: python -S -m pytest -rs
+        run: uv run --no-project --python 3.13.12 python -S -m pytest -rs
