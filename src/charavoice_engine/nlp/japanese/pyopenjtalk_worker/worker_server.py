@@ -58,12 +58,16 @@ class WorkerServer:
             elif request_type == RequestType.PYOPENJTALK:
                 func_name = request.get("func")
                 assert isinstance(func_name, str)
-                func = PYOPENJTALK_FUNC_DICT[func_name]
-                args = request.get("args")
-                kwargs = request.get("kwargs")
-                assert isinstance(args, list)
-                assert isinstance(kwargs, dict)
-                ret = func(*args, **kwargs)
+                try:
+                    func = PYOPENJTALK_FUNC_DICT[func_name]
+                    args = request.get("args")
+                    kwargs = request.get("kwargs")
+                    assert isinstance(args, list)
+                    assert isinstance(kwargs, dict)
+                    ret = func(*args, **kwargs)
+                except Exception:
+                    logger.warning("stage=openjtalk code=g2p_worker_failed")
+                    return {"success": False, "reason": "g2p_worker_failed"}
                 response = {"success": True, "return": ret}
             else:
                 # NOT REACHED
@@ -106,20 +110,17 @@ class WorkerServer:
                             self.client_count -= 1
                             # unexpected disconnections
                             if not isinstance(e, ConnectionClosedException):
-                                logger.error(e)
+                                logger.error("stage=openjtalk code=g2p_worker_receive_failed")
 
                             logger.info("close connection")
                             continue
 
-                        logger.debug(f"server received request: {request}")
-
                         response = self.handle_request(request)
-                        logger.debug(f"server sends response: {response}")
                         try:
                             send_data(sock, response)
                             logger.debug("server sent response successfully")
                         except Exception:
-                            logger.warning("an exception occurred during sending responce")
+                            logger.warning("stage=openjtalk code=g2p_worker_send_failed")
                         if self.quit:
                             logger.info("quit pyopenjtalk worker server")
                             return

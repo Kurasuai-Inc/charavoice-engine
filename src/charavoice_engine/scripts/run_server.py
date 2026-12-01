@@ -543,7 +543,7 @@ def main() -> None:
     logger.info(f"Starting server on {args.host}:{args.port}")
     logger.info(f"API docs: http://127.0.0.1:{args.port}/docs")
     logger.info(f"Loaded {len(models_list)} model(s): {[m.name for m in models_list]}")
-    uvicorn.run(app, host=args.host, port=args.port, log_config=None)
+    uvicorn.run(app, host=args.host, port=args.port, log_config=None, access_log=False)
 
 
 if __name__ == "__main__":

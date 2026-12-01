@@ -27,7 +27,7 @@ def _worker_startup_timeout_seconds() -> float:
     try:
         timeout = float(raw_value)
     except ValueError:
-        logger.warning("Invalid CHARAVOICE_PYOPENJTALK_WORKER_TIMEOUT=%r; using 120 seconds", raw_value)
+        logger.warning("stage=openjtalk code=g2p_worker_invalid_timeout")
         return 120.0
     return max(timeout, 1.0)
 
@@ -42,12 +42,12 @@ def _dispatch_worker_with_recovery(func: str, *args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("pyopenjtalk worker is not initialized")
     try:
         return WORKER_CLIENT.dispatch_pyopenjtalk(func, *args, **kwargs)
-    except (OSError, TimeoutError, ConnectionClosedException) as exc:
-        logger.warning("pyopenjtalk worker connection failed; restarting worker: %s", exc)
+    except (OSError, TimeoutError, ConnectionClosedException):
+        logger.warning("stage=openjtalk code=g2p_worker_connection_failed")
         terminate_worker()
         initialize_worker()
         if WORKER_CLIENT is None:
-            raise RuntimeError("pyopenjtalk worker restart failed") from exc
+            raise RuntimeError("g2p_worker_restart_failed") from None
         return WORKER_CLIENT.dispatch_pyopenjtalk(func, *args, **kwargs)
 
 
@@ -167,8 +167,8 @@ def terminate_worker() -> None:
     try:
         if WORKER_CLIENT.status() == 1:
             WORKER_CLIENT.quit_server()
-    except Exception as e:
-        logger.error(e)
+    except Exception:
+        logger.error("stage=openjtalk code=g2p_worker_shutdown_failed")
 
     WORKER_CLIENT.close()
     WORKER_CLIENT = None

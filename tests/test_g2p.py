@@ -61,3 +61,17 @@ class TestAlignTonesRobustness:
         phones, tones, word2ph, _ = g2p("テスト")
         assert len(phones) == len(tones)
         assert len(phones) == sum(word2ph)
+
+
+def test_unreadable_word_has_text_free_warning_and_exception(monkeypatch, caplog):
+    from charavoice_engine.nlp.japanese import g2p as japanese_g2p
+
+    marker = "読み上げ秘匿試験・鶴九九七"
+    monkeypatch.setattr(japanese_g2p.pyopenjtalk, "run_frontend", lambda text: [{"string": text, "pron": "、"}])
+    _, readings = japanese_g2p.text_to_sep_kata(marker, raise_yomi_error=False)
+    assert readings == ["'" * len(marker)]
+    assert marker not in caplog.text
+    assert "code=g2p_unreadable_token" in caplog.text
+    with pytest.raises(japanese_g2p.YomiError, match=r"^g2p_unreadable_token") as caught:
+        japanese_g2p.text_to_sep_kata(marker, raise_yomi_error=True)
+    assert marker not in str(caught.value)

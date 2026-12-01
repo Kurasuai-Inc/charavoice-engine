@@ -47,8 +47,8 @@ def phone_tone2kata_tone(phone_tone: list[tuple[str, int]]) -> list[tuple[str, i
             result.append((phone, tone))
             continue
         if phone in CONSONANTS:  # n以外の子音の場合
-            assert current_mora == "", f"Unexpected {phone} after {current_mora}"
-            assert tone == next_tone, f"Unexpected {phone} tone {tone} != {next_tone}"
+            assert current_mora == "", "g2p_invalid_mora_boundary"
+            assert tone == next_tone, "g2p_invalid_mora_tone"
             current_mora = phone
         else:
             # phoneが母音もしくは「N」

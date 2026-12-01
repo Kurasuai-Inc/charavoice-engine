@@ -471,14 +471,13 @@ class DynamicBatcher:
                         if stale:
                             self._total_dropped_stale += len(stale)
                             logger.warning(
-                                "Dropping %d/%d stale requests (deadline=%.1fs)",
+                                "stage=queue code=tts_queue_timeout stale_count=%d batch_size=%d",
                                 len(stale),
                                 len(batch),
-                                self.queue_deadline,
                             )
                             self._fail_batch_from_loop(
                                 stale,
-                                TimeoutError(f"Request exceeded queue deadline ({self.queue_deadline}s)"),
+                                TimeoutError("tts_queue_timeout"),
                             )
                             batch = [p for p in batch if now - p.submit_time <= self.queue_deadline]
 
@@ -564,8 +563,8 @@ class DynamicBatcher:
             self._fail_batch_from_loop(batch, asyncio.CancelledError())
             raise
         except TimeoutError:
-            logger.error("S0-4 timed out after %ss (batch_size=%d)", timeout, batch_size)
-            exc = TimeoutError(f"S0-4 timed out after {timeout}s")
+            logger.error("stage=predecode code=tts_timeout batch_size=%d", batch_size)
+            exc = TimeoutError("tts_timeout")
             self._fail_batch_from_loop(batch, exc)
             return
         except Exception as e:
@@ -856,7 +855,7 @@ class DynamicBatcher:
                 if saw_shutdown:
                     return
         except Exception:
-            logger.critical("watermark worker thread crashed", exc_info=True)
+            logger.critical("stage=watermark code=tts_watermark_worker_failed")
             self._drain_watermark_queue_on_crash(loop)
 
     def _apply_watermark_batch(
@@ -992,11 +991,15 @@ class DynamicBatcher:
             try:
                 if not delivery.result(timeout=10):
                     return
-            except Exception as e:
+            except Exception:
                 delivery.cancel()
-                logger.warning("chunk_queue.put failed (req=%d, chunk=%d): %s", req_idx, chunk_idx, e)
+                logger.warning(
+                    "stage=stream_delivery code=tts_stream_delivery_failed request_index=%d chunk_index=%d",
+                    req_idx,
+                    chunk_idx,
+                )
                 job.audio_parts.pop(req_idx, None)
-                self._fail_batch_from_thread([p], RuntimeError(f"Failed to deliver streaming chunk: {e}"), loop)
+                self._fail_batch_from_thread([p], RuntimeError("tts_stream_delivery_failed"), loop)
                 return
         else:
             job.audio_parts[req_idx].append(audio_np)
@@ -1075,9 +1078,9 @@ class DynamicBatcher:
     def _log_batch_error(e: Exception, batch_size: int) -> None:
         err_msg = str(e).lower()
         if any(kw in err_msg for kw in ("out of memory", "oom", "cuda error")):
-            logger.warning("GPU memory error during batch inference (batch_size=%d): %s", batch_size, e)
+            logger.warning("stage=inference code=tts_gpu_memory_failed batch_size=%d", batch_size)
         else:
-            logger.error("Batch inference failed: %s", e)
+            logger.error("stage=inference code=tts_batch_failed batch_size=%d", batch_size)
 
     def stats(self) -> dict[str, Any]:
         """Return batcher statistics."""
