@@ -178,8 +178,10 @@ def test_multiple_splits() -> None:
 
 
 @pytest.mark.gpu
-@pytest.mark.skipif(not MODEL_PATH.exists(), reason="Model not found")
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or not MODEL_PATH.is_file() or not CONFIG_PATH.is_file(),
+    reason="requires CUDA and the pretrained overlap-save checkpoint and model config",
+)
 @pytest.mark.parametrize("chunk_size", [16, 32, 64])
 @pytest.mark.parametrize("T_mel", [80, 150, 200])
 def test_overlap_save_matches_full_sequence(chunk_size: int, T_mel: int) -> None:
