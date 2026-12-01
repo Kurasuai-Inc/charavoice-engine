@@ -6,6 +6,7 @@ import asyncio
 import json as _json
 import logging
 import os
+import re
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor
 from contextlib import aclosing, asynccontextmanager
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 from urllib.request import urlopen
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import numpy as np
 import psutil
@@ -61,6 +62,7 @@ from charavoice_engine.server.streaming import (
 
 logger = logging.getLogger(__name__)
 _speech_paths = {"/voice": "tts", "/full-control/convert": "g2p"}
+_safe_request_id = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def _speech_error_status(error: Exception) -> tuple[str, int]:
@@ -201,9 +203,8 @@ async def track_in_flight(request: Request, call_next):  # type: ignore[no-untyp
     is_voice = stage == "tts"
     request_scope = None
     if stage is not None:
-        try:
-            request_id = UUID(request.headers.get("X-Request-ID", "")).hex
-        except ValueError:
+        request_id = request.headers.get("X-Request-ID", "")
+        if not _safe_request_id.fullmatch(request_id):
             request_id = uuid4().hex
         request_scope = speech_request_id.set(request_id)
     if is_voice:

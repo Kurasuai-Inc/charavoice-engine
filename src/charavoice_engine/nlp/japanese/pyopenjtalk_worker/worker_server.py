@@ -56,9 +56,9 @@ class WorkerServer:
                 self.quit = True
                 response = {"success": True}
             elif request_type == RequestType.PYOPENJTALK:
-                func_name = request.get("func")
-                assert isinstance(func_name, str)
                 try:
+                    func_name = request.get("func")
+                    assert isinstance(func_name, str)
                     func = PYOPENJTALK_FUNC_DICT[func_name]
                     args = request.get("args")
                     kwargs = request.get("kwargs")
@@ -67,8 +67,10 @@ class WorkerServer:
                     ret = func(*args, **kwargs)
                 except Exception:
                     logger.warning("stage=openjtalk code=g2p_worker_failed")
-                    return {"success": False, "reason": "g2p_worker_failed"}
-                response = {"success": True, "return": ret}
+                else:
+                    return {"success": True, "return": ret}
+                # Terminate the worker so the existing connection recovery retries once.
+                raise RuntimeError("g2p_worker_failed")
             else:
                 # NOT REACHED
                 response = request

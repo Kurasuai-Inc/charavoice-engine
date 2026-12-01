@@ -678,20 +678,23 @@ class TestS04ErrorPropagation:
     """Test that S0-4 errors propagate to futures and chunk queues."""
 
     @pytest.mark.asyncio
-    async def test_s04_error_propagates_to_future(self):
+    async def test_s04_error_propagates_to_future(self, caplog):
         """S0-4 error should set exception on the future."""
         config = _make_config(adaptive=True, min_ms=2.0, max_ms=10.0)
         engine = _make_engine()
-        engine.run_stages_0_4.side_effect = RuntimeError("S0-4 explosion")
+        marker = "バッチ秘匿試験・桜五二八"
+        engine.run_stages_0_4.side_effect = RuntimeError(marker)
 
         batcher = DynamicBatcher(engine, config, max_batch_size=8)
         await batcher.start()
 
         try:
-            with pytest.raises(RuntimeError, match="S0-4 explosion"):
+            with pytest.raises(RuntimeError, match=marker):
                 await asyncio.wait_for(batcher.submit(_make_request()), timeout=5.0)
         finally:
             await batcher.stop()
+        assert "stage=inference code=tts_batch_failed" in caplog.text
+        assert marker not in caplog.text
 
     @pytest.mark.asyncio
     async def test_s04_error_propagates_to_streaming(self):
