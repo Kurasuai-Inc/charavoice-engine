@@ -117,12 +117,18 @@ def test_real_tokenizer_and_dictionary_keep_ascii_g2p_equal_to_legacy(monkeypatc
     text = (
         "abandons airplane agreement believe carries changes climate daughter examples favorite "
         "focused hospital interesting machine meeting minutes natural pronunciation quickly "
-        "sentence tomorrow understand we don't know"
+        "sentence tomorrow understand we know"
     )
     words = english_g2p.__text_to_words(text)
 
     assert ["abandon", "s"] in words
     assert len(words) >= 20
+    assert all(piece.upper() in english_g2p.eng_dict for word in words for piece in word)
+
+    def reject_dictionary_miss(piece: str) -> list[str]:
+        raise AssertionError(f"ASCII regression fixture used G2P fallback for {piece!r}")
+
+    monkeypatch.setattr(english_g2p, "_g2p", reject_dictionary_miss)
     assert english_g2p.g2p(text) == _legacy_g2p_output(words)
 
 
