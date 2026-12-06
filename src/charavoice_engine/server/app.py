@@ -41,6 +41,7 @@ from charavoice_engine.inference.text_processing import (
     TextChunk,
     check_split_and_run_g2p,
 )
+from charavoice_engine.nlp.english.normalizer import UnsupportedTextCharacterError, validate_text_characters
 from charavoice_engine.server import legal
 from charavoice_engine.server import metrics as _metrics
 from charavoice_engine.server.batcher import DynamicBatcher
@@ -66,6 +67,8 @@ _safe_request_id = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def _speech_error_status(error: Exception) -> tuple[str, int]:
+    if isinstance(error, UnsupportedTextCharacterError):
+        return "unsupported_text_character", status.HTTP_422_UNPROCESSABLE_ENTITY
     if isinstance(error, TimeoutError):
         return "tts_timeout", status.HTTP_504_GATEWAY_TIMEOUT
     if isinstance(error, ValueError):
@@ -84,6 +87,8 @@ def _run_speech_worker[Result](request_id: str | None, func: Callable[..., Resul
         return func(*args)
     except TimeoutError:
         error: Exception = TimeoutError("tts_timeout")
+    except UnsupportedTextCharacterError as caught_error:
+        error = UnsupportedTextCharacterError(caught_error.character, caught_error.index)
     except ValueError:
         error = ValueError("tts_invalid_input")
     except Exception:
@@ -476,6 +481,23 @@ async def voice(
     return await _handle_tts_request(tts_req)
 
 
+def _validate_english_text_request(tts_req: TTSRequest) -> None:
+    """Validate source text before splitting it so error indexes stay absolute."""
+    if tts_req.text is not None:
+        if tts_req.language == Languages.EN:
+            validate_text_characters(tts_req.text)
+        return
+
+    assert tts_req.chunks is not None
+    source_offset = 0
+    for chunk in tts_req.chunks:
+        if chunk.text is not None and chunk.language == Languages.EN:
+            validate_text_characters(chunk.text, index_offset=source_offset)
+        # Chunk requests have no single raw string; use the same concatenation
+        # order as _chunks_display_text when reporting an absolute source index.
+        source_offset += len(chunk.text if chunk.text is not None else chunk.surface_text or "")
+
+
 async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingResponse:
     """Synthesize speech from a validated request."""
     if tts_req.text is not None and not tts_req.text.strip():
@@ -486,6 +508,14 @@ async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingRespon
     style = tts_req.style or DEFAULT_STYLE
     style_vec = _compute_style_vector(model, style, tts_req.style_weight)
 
+    try:
+        _validate_english_text_request(tts_req)
+    except UnsupportedTextCharacterError as error:
+        _log_speech_error("validation", "unsupported_text_character")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=error.detail(),
+        ) from None
     chunks = _schema_chunks_to_inference_chunks(tts_req) if tts_req.chunks is not None else None
 
     def _make_request(
@@ -518,15 +548,22 @@ async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingRespon
                 tts_req.format,
             )
         assert tts_req.text is not None
-        return await _handle_streaming_request(
-            model,
-            tts_req.text,
-            tts_req.language,
-            tts_req.auto_split,
-            tts_req.split_interval,
-            _make_request,
-            tts_req.format,
-        )
+        try:
+            return await _handle_streaming_request(
+                model,
+                tts_req.text,
+                tts_req.language,
+                tts_req.auto_split,
+                tts_req.split_interval,
+                _make_request,
+                tts_req.format,
+            )
+        except UnsupportedTextCharacterError as error:
+            _log_speech_error("inference", "unsupported_text_character")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=error.detail(),
+            ) from None
 
     try:
         if chunks is not None:
@@ -555,7 +592,8 @@ async def _handle_tts_request(tts_req: TTSRequest) -> Response | StreamingRespon
     except Exception as error:
         code, status_code = _speech_error_status(error)
         _log_speech_error("inference", code)
-        raise HTTPException(status_code=status_code, detail=code) from None
+        detail = error.detail() if isinstance(error, UnsupportedTextCharacterError) else code
+        raise HTTPException(status_code=status_code, detail=detail) from None
 
     duration = len(audio) / SAMPLE_RATE
     duration_header = {"X-Audio-Duration": f"{duration:.4f}"}

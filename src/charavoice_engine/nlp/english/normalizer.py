@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import inflect
 
@@ -11,9 +12,89 @@ __POUNDS_PATTERN = re.compile(r"£([0-9\,]*[0-9]+)")
 __DOLLARS_PATTERN = re.compile(r"\$([0-9\.\,]*[0-9]+)")
 __ORDINAL_PATTERN = re.compile(r"[0-9]+(st|nd|rd|th)")
 __NUMBER_PATTERN = re.compile(r"[0-9]+")
+_SUPPORTED_ASCII_PUNCTUATION = frozenset("'\".,?!-:;()[]$~")
+_SUPPORTED_UNICODE_PUNCTUATION = frozenset(
+    "\uff1a\uff1b\uff0c\u3002\uff01\uff1f\uff0e\u2026\u00b7\u30fb\u3001"
+    "\u201c\u201d\u2018\u2019\uff08\uff09\u300a\u300b\u3010\u3011"
+    "\u2014\u2212\uff5e\u300c\u300d"
+)
+
+
+class UnsupportedTextCharacterError(ValueError):
+    """An English input character has no supported G2P reading."""
+
+    def __init__(self, character: str, index: int) -> None:
+        self.character = character
+        self.index = index
+        self.codepoint = f"U+{ord(character):04X}"
+        super().__init__(f"Unsupported English text character {self.codepoint} at index {index}")
+
+    def detail(self) -> dict[str, str | int]:
+        return {
+            "code": "unsupported_text_character",
+            "character": self.character,
+            "codepoint": self.codepoint,
+            "index": self.index,
+        }
+
+    def __reduce__(self) -> tuple[type[UnsupportedTextCharacterError], tuple[str, int]]:
+        # G2P runs behind an executor boundary; preserve the typed fields there.
+        return type(self), (self.character, self.index)
+
+
+def _is_latin_combining_mark(base: str, mark: str) -> bool:
+    composed = unicodedata.normalize("NFC", base + mark)
+    return (
+        len(composed) == 1
+        and unicodedata.category(composed).startswith("L")
+        and unicodedata.name(composed, "").startswith("LATIN ")
+    )
+
+
+def validate_text_characters(text: str, *, index_offset: int = 0) -> None:
+    """Reject English characters that would otherwise be silently dropped.
+
+    Keep Latin spelling intact for BERT and the request text. G2P dependencies
+    may normalize a decomposable accent only while generating pronunciation.
+    """
+    previous_latin_character: str | None = None
+    for index, character in enumerate(text):
+        if character.isspace():
+            previous_latin_character = None
+            continue
+        if character.isascii():
+            if not (character.isalnum() or character in _SUPPORTED_ASCII_PUNCTUATION):
+                raise UnsupportedTextCharacterError(character, index_offset + index)
+            previous_latin_character = character if character.isalpha() else None
+            continue
+
+        category = unicodedata.category(character)
+        name = unicodedata.name(character, "")
+        if category.startswith("L") and name.startswith("LATIN "):
+            base_letters = [
+                part
+                for part in unicodedata.normalize("NFD", character)
+                if not unicodedata.category(part).startswith("M")
+            ]
+            if len(base_letters) != 1 or not base_letters[0].isascii() or not base_letters[0].isalpha():
+                raise UnsupportedTextCharacterError(character, index_offset + index)
+            previous_latin_character = character
+            continue
+        if (
+            category.startswith("M")
+            and previous_latin_character is not None
+            and _is_latin_combining_mark(previous_latin_character, character)
+        ):
+            previous_latin_character = unicodedata.normalize("NFC", previous_latin_character + character)
+            continue
+        if character == "£" or character in _SUPPORTED_UNICODE_PUNCTUATION:
+            previous_latin_character = None
+            continue
+        raise UnsupportedTextCharacterError(character, index_offset + index)
 
 
 def normalize_text(text: str) -> str:
+    validate_text_characters(text)
     text = __normalize_numbers(text)
     text = replace_punctuation(text)
     text = re.sub(r"([,;.\?\!])([\w])", r"\1 \2", text)
@@ -22,6 +103,8 @@ def normalize_text(text: str) -> str:
 
 def replace_punctuation(text: str) -> str:
     REPLACE_MAP = {
+        ":": ",",
+        ";": ",",
         "\uff1a": ",",  # fullwidth colon
         "\uff1b": ",",  # fullwidth semicolon
         "\uff0c": ",",  # fullwidth comma

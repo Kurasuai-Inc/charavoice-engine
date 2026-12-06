@@ -96,7 +96,11 @@ def g2p(text: str) -> tuple[list[str], list[int], list[int]]:
     for word in words:
         temp_phones: list[str] = []
         temp_tones: list[int] = []
-        if len(word) > 1 and "'" in word:
+        if len(word) > 1 and ("'" in word or any(not piece.isascii() for piece in word)):
+            # Preserve the legacy split-word behavior for ASCII. Join apostrophe
+            # words as before, and join only Unicode-split words so accented
+            # spellings can reach the dictionary as one word. Keep the original
+            # pieces in `words` for word2ph alignment.
             word = ["".join(word)]
 
         for w in word:
