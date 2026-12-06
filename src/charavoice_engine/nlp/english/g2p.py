@@ -96,7 +96,10 @@ def g2p(text: str) -> tuple[list[str], list[int], list[int]]:
     for word in words:
         temp_phones: list[str] = []
         temp_tones: list[int] = []
-        if len(word) > 1 and "'" in word:
+        if len(word) > 1:
+            # Keep the original wordpieces for word2ph below, but send their
+            # complete written word to G2P so accented tokenizer splits retain
+            # dictionary pronunciation and apostrophes remain attached.
             word = ["".join(word)]
 
         for w in word:
