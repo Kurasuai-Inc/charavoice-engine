@@ -87,7 +87,14 @@ def validate_text_characters(text: str, *, index_offset: int = 0) -> None:
         ):
             previous_latin_character = unicodedata.normalize("NFC", previous_latin_character + character)
             continue
-        if character == "£" or character in _SUPPORTED_UNICODE_PUNCTUATION:
+        if character == "£":
+            # The number normalizer expands pounds only when an ASCII amount
+            # immediately follows; reject a bare symbol before G2P can drop it.
+            if index + 1 < len(text) and text[index + 1].isascii() and text[index + 1].isdigit():
+                previous_latin_character = None
+                continue
+            raise UnsupportedTextCharacterError(character, index_offset + index)
+        if character in _SUPPORTED_UNICODE_PUNCTUATION:
             previous_latin_character = None
             continue
         raise UnsupportedTextCharacterError(character, index_offset + index)

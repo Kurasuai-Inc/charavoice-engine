@@ -140,6 +140,38 @@ def test_ascii_colon_and_semicolon_normalize_for_g2p() -> None:
     assert normalize_text("Tea: coffee; or £2?") == "Tea, coffee, or two pounds?"
 
 
+def test_pound_sign_requires_an_adjacent_amount_and_keeps_amount_pronunciation(
+    accent_split_tokenizer: _AccentSplitTokenizer,
+) -> None:
+    with pytest.raises(UnsupportedTextCharacterError) as raised:
+        normalize_text("pay £ now")
+
+    assert raised.value.detail() == {
+        "code": "unsupported_text_character",
+        "character": "£",
+        "codepoint": "U+00A3",
+        "index": 4,
+    }
+    normalized = normalize_text("£5")
+    assert normalized == "five pounds"
+    phones, tones, word2ph = english_g2p.g2p(normalized)
+    assert "UNK" not in phones
+    assert len(phones) == len(tones) == sum(word2ph)
+
+
+@pytest.mark.parametrize("character", ["€", "¥"])
+def test_unsupported_currency_symbols_keep_typed_refusal(character: str) -> None:
+    with pytest.raises(UnsupportedTextCharacterError) as raised:
+        normalize_text(f"pay {character} now")
+
+    assert raised.value.character == character
+    assert raised.value.index == 4
+
+
+def test_dollar_symbol_keeps_its_explicit_punctuation_mapping() -> None:
+    assert normalize_text("pay $ now") == "pay . now"
+
+
 def test_unreadable_character_has_typed_error_with_character_codepoint_and_index() -> None:
     with pytest.raises(UnsupportedTextCharacterError) as raised:
         normalize_text("café🙂")
@@ -224,6 +256,18 @@ def test_voice_returns_typed_422_for_unsupported_english_character(monkeypatch: 
         "code": "unsupported_text_character",
         "character": "🙂",
         "codepoint": "U+1F642",
+        "index": 4,
+    }
+
+
+def test_voice_returns_typed_422_for_pound_without_adjacent_amount(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = _post_voice_with_model(monkeypatch, {"text": "pay £ now", "language": "EN"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "unsupported_text_character",
+        "character": "£",
+        "codepoint": "U+00A3",
         "index": 4,
     }
 
