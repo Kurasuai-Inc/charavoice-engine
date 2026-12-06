@@ -42,21 +42,30 @@ class UnsupportedTextCharacterError(ValueError):
         return type(self), (self.character, self.index)
 
 
-def validate_text_characters(text: str) -> None:
+def _is_latin_combining_mark(base: str, mark: str) -> bool:
+    composed = unicodedata.normalize("NFC", base + mark)
+    return (
+        len(composed) == 1
+        and unicodedata.category(composed).startswith("L")
+        and unicodedata.name(composed, "").startswith("LATIN ")
+    )
+
+
+def validate_text_characters(text: str, *, index_offset: int = 0) -> None:
     """Reject English characters that would otherwise be silently dropped.
 
     Keep Latin spelling intact for BERT and the request text. G2P dependencies
     may normalize a decomposable accent only while generating pronunciation.
     """
-    previous_latin_letter = False
+    previous_latin_character: str | None = None
     for index, character in enumerate(text):
         if character.isspace():
-            previous_latin_letter = False
+            previous_latin_character = None
             continue
         if character.isascii():
             if not (character.isalnum() or character in _SUPPORTED_ASCII_PUNCTUATION):
-                raise UnsupportedTextCharacterError(character, index)
-            previous_latin_letter = character.isalpha()
+                raise UnsupportedTextCharacterError(character, index_offset + index)
+            previous_latin_character = character if character.isalpha() else None
             continue
 
         category = unicodedata.category(character)
@@ -68,15 +77,20 @@ def validate_text_characters(text: str) -> None:
                 if not unicodedata.category(part).startswith("M")
             ]
             if len(base_letters) != 1 or not base_letters[0].isascii() or not base_letters[0].isalpha():
-                raise UnsupportedTextCharacterError(character, index)
-            previous_latin_letter = True
+                raise UnsupportedTextCharacterError(character, index_offset + index)
+            previous_latin_character = character
             continue
-        if category.startswith("M") and previous_latin_letter:
+        if (
+            category.startswith("M")
+            and previous_latin_character is not None
+            and _is_latin_combining_mark(previous_latin_character, character)
+        ):
+            previous_latin_character = unicodedata.normalize("NFC", previous_latin_character + character)
             continue
         if character == "£" or character in _SUPPORTED_UNICODE_PUNCTUATION:
-            previous_latin_letter = False
+            previous_latin_character = None
             continue
-        raise UnsupportedTextCharacterError(character, index)
+        raise UnsupportedTextCharacterError(character, index_offset + index)
 
 
 def normalize_text(text: str) -> str:

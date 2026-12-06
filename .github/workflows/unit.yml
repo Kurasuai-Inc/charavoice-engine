@@ -41,6 +41,12 @@ jobs:
           --constraint .ci-requirements.txt
           --index https://download.pytorch.org/whl/cpu
           'torch==2.10.0+cpu' 'onnxruntime==1.24.2'
+      - name: Download pinned English tokenizer for pronunciation regression test
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.ci-deps
+        run: >-
+          uv run --no-project --python 3.13.12 python -c
+          "from huggingface_hub import snapshot_download; snapshot_download(repo_id='tsukumijima/deberta-v3-large-onnx', revision='6ae8206c31b4305707346f5ca8d036b558dafe87', allow_patterns=['config.json', 'special_tokens_map.json', 'spm.model', 'tokenizer.json', 'tokenizer_config.json'])"
       - name: Run unit tests and report skips
         env:
           PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}/.ci-deps
