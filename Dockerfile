@@ -13,7 +13,7 @@
 # ==============================================================================
 
 # --------------- builder stage ------------------------------------------------
-FROM nvidia/cuda:12.9.2-cudnn-runtime-ubuntu24.04 AS builder
+FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV UV_COMPILE_BYTECODE=1
@@ -50,7 +50,7 @@ FROM builder AS cleanup
 RUN rm -f /app/.venv/lib/python3.*/site-packages/tensorrt_libs/libnvinfer_builder_resource_win_*.so*
 
 # --------------- runtime stage ------------------------------------------------
-FROM nvidia/cuda:12.9.2-cudnn-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NVIDIA_VISIBLE_DEVICES=all
