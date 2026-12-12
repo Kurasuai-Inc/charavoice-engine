@@ -20,7 +20,7 @@ dependencies = [
     "pyopenjtalk-plus",
     "safetensors",
     "setuptools",
-    "transformers>=4.36,<5",
+    "transformers>=5.27,<6",
     # charavoice_engine runtime
     "torch>=2.6",
     "onnxruntime-gpu>=1.24.2",
