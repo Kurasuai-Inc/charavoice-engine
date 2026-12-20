@@ -1,4 +1,6 @@
-"""Prepare JP-Extra generator checkpoints for bilingual JP-Extra training."""
+"""Prepare JP-Extra generator checkpoints for bilingual JP-Extra training.
+
+Newly initialized speaker embedding rows and style_proj parameters are seeded."""
 
 from __future__ import annotations
 
@@ -145,10 +147,13 @@ def build_bilingual_generator(hps: HyperParameters) -> SynthesizerTrn:
     )
 
 
-def convert_generator_checkpoint(source_path: Path, config_path: Path, output_path: Path, half: bool = False) -> None:
+def convert_generator_checkpoint(
+    source_path: Path, config_path: Path, output_path: Path, half: bool = False, *, seed: int
+) -> None:
     """Convert a JP-Extra generator checkpoint into strict bilingual safetensors."""
 
     hps = HyperParameters.load_from_json(config_path)
+    torch.manual_seed(seed)
     target_model = build_bilingual_generator(hps)
     source_state, iteration = read_state_dict(source_path)
     converted = convert_generator_state_dict(source_state, target_model.state_dict())
@@ -166,10 +171,11 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output-g", type=Path, required=True)
     parser.add_argument("--half", action="store_true")
+    parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-    convert_generator_checkpoint(args.source_g, args.config, args.output_g, half=args.half)
+    convert_generator_checkpoint(args.source_g, args.config, args.output_g, half=args.half, seed=args.seed)
 
 
 if __name__ == "__main__":

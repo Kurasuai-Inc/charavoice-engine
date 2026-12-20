@@ -42,6 +42,7 @@ def run_recipe(
     fp16_run: bool = False,
     bf16_run: bool = False,
     source_jp_extra_g: Path | None = None,
+    init_seed: int | None = None,
     initial_g: Path | None = None,
     initial_d: Path | None = None,
     initial_dur: Path | None = None,
@@ -61,6 +62,9 @@ def run_recipe(
     skip_smoke: bool = False,
 ) -> DatasetReport:
     """Run the production training recipe with explicit skip switches."""
+
+    if source_jp_extra_g is not None and init_seed is None:
+        raise ValueError("--init-seed is required with --source-jp-extra-g")
 
     report = prepare_dataset(
         dataset_dir,
@@ -107,7 +111,9 @@ def run_recipe(
     if source_jp_extra_g is not None and initial_g is not None:
         raise ValueError("Use only one of --source-jp-extra-g or --initial-g")
     if source_jp_extra_g is not None:
-        convert_generator_checkpoint(source_jp_extra_g, report.config_path, report.model_dir / "G_0.safetensors")
+        convert_generator_checkpoint(
+            source_jp_extra_g, report.config_path, report.model_dir / "G_0.safetensors", seed=init_seed
+        )
     elif initial_g is not None:
         _copy_generator_checkpoint(initial_g, report.config_path, report.model_dir / "G_0.safetensors")
 
@@ -346,6 +352,7 @@ def main() -> None:
     parser.add_argument("--fp16", action="store_true")
     parser.add_argument("--bf16", action="store_true")
     parser.add_argument("--source-jp-extra-g", type=Path)
+    parser.add_argument("--init-seed", type=int)
     parser.add_argument("--initial-g", type=Path)
     parser.add_argument("--initial-d", type=Path)
     parser.add_argument("--initial-dur", type=Path)
@@ -387,6 +394,7 @@ def main() -> None:
         fp16_run=args.fp16,
         bf16_run=args.bf16,
         source_jp_extra_g=args.source_jp_extra_g,
+        init_seed=args.init_seed,
         initial_g=args.initial_g,
         initial_d=args.initial_d,
         initial_dur=args.initial_dur,
