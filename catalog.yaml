@@ -1,0 +1,91 @@
+schema: kurasuai.catalog/v1
+name: charavoice-engine
+summary: 日本語と英語の音声合成の engine（学習・推論・API）
+product: kurasuai
+component: charavoice-engine
+kind: service
+lifecycle: active
+owner: runtime
+visibility: public
+deploys_to: [none]
+public_scan_exceptions:
+  - file: Dockerfile
+    line_sha256: 57bd225a1ac73f152c3ff6f59a3e910bb5f6f0b525b34d406d1ed4dd2b888b09
+    reason: 容器の中の uv の置き場で、人や機械の path ではない
+    verified_on: "2027-01-01"
+  - file: Dockerfile
+    line_sha256: 53b6523292e0011ffdcf937497522c0f21f26da48de2d840d03cefad12608838
+    reason: 容器の中の uv の置き場で、人や機械の path ではない
+    verified_on: "2027-01-01"
+  - file: THIRD_PARTY_LICENSES.md
+    line_sha256: 61eb15294cfafd895b094e5310ca39cd7013b887cdd2bac5aa8ee535a95ca37f
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: THIRD_PARTY_LICENSES.md
+    line_sha256: 39b99015331b2a06162a1cc7780e7f3866b729e8f4374dc7f14d7f12abc3394c
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: THIRD_PARTY_LICENSES.md
+    line_sha256: 70719ea5dc584fc0e5500d28db9d2f4b33ccf41e19cb7bad13e759e82896f144
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: docs/BENCHMARKS.md
+    line_sha256: 72187d0a7a181e49c7a9b9eaad8057b3defd4a082e99145875de030185a4fcb3
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: pyproject.toml
+    line_sha256: af58feeae0e160f69f4b6bdcaf6350cde5a76f38606a325f38c43e77553052ea
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: pyproject.toml
+    line_sha256: 220d72ba74600f37f1df93a0cc889daa062c48012d76a973a08b8627c53da0cc
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: pyproject.toml
+    line_sha256: 2208fb69e133bdb087083f3d98e0af7160c16424ff4c06ac6edbb4f2bc9e4403
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: aaabc4f31a55d24caa32bad0809f444efd19922e450a12ce7bf615e2c97d0cd5
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 6ba32b87697bd992acf29c215d6d9efaf5357ceea0762129c4fd9be5d6f18548
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 89820a2d991f950e7a17845d43feddc2cc23a69894a62e78583ab3ded555f6ff
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 7850feb29a5ddd44fd8775d2c84962af5738bbc1a789ec76beb8b75345276999
+    reason: nvidia-curand の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 717fe8b09dcd84b3e448479ab379531068600a6da175053567afa761098ae972
+    reason: nvidia-curand の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 5e00008a0cfa4e3c53c20e86836980772505164591b6a1ca2811361be86c1f58
+    reason: nvidia-curand の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: d73e1f17d89135f59ecf715b71532977978eda437a07dc11ffe5c1f5957c9c3d
+    reason: nvidia-curand の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: dae0339e817cd6936c4cc733c505b48284eb5aef6334b1879f0d06f3f07f52a4
+    reason: nvidia-curand の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: f0d24959cc1e22251380f1cae5fced99f1e7786e5e24ea894e78c791cd58403d
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: a5de2e07a79f65ff1281d316bd7a5ed18953665e3aa6ca94e61bb7de00348abf
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
+  - file: uv.lock
+    line_sha256: 98382727a880aeb417ae7696fa1b3b580975d97563a598b30fb380ce4b4dc333
+    reason: TensorRT の版番号
+    verified_on: "2027-01-01"
